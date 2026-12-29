@@ -218,7 +218,7 @@ class BacktestStats:
                 f"win_rate={self.win_rate * 100.0:.1f}%, "
                 f"net_pnl={self.net_pnl:.2f}, "
                 f"sharpe_ratio={self.sharpe_ratio:.2f}, "
-                f"max_dd={self.max_drawdown_pct * 100.0:.1f}%)")
+                f"max_dd={self.max_drawdown_pct:.1f}%)")
 
 
 SLIPPAGE_NONE: int = 0

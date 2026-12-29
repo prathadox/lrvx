@@ -128,6 +128,43 @@ for (const qty of [2, -2]) {
   });
 }
 
+// ── trades(): the side of the closed position, as in openPositions() ──
+// A long, a flip into a short, a partial close of it; the rest stays open.
+// With rising prices the long wins, with falling prices the short.
+for (const step of [3, -3]) {
+  attempt(`trades side ${step}`, () => {
+    const { bt, sym } = runner();
+    const orders = { 0: 1, 2: -3, 4: 0.5 };
+    let n = 0;
+    bt.setStrategy({
+      symbols: [sym],
+      onBar(_ctx, _bar, emit) {
+        const qty = orders[n++];
+        if (qty > 0) { emit.marketBuy(qty); } else if (qty < 0) { emit.marketSell(-qty); }
+      },
+    });
+    const idx = [0, 1, 2, 3, 4, 5, 6];
+    const price = idx.map((i) => 100 + step * i);
+    bt.runBars(BigInt64Array.from(idx.map((i) => T0 + BigInt(i) * MIN)),
+               BigInt64Array.from(idx.map((i) => T0 + BigInt(i + 1) * MIN)),
+               Float64Array.from(price), Float64Array.from(price.map((p) => p + 1)),
+               Float64Array.from(price.map((p) => p - 1)), Float64Array.from(price),
+               Float64Array.from(idx.map(() => 10)), 'BTCUSDT');
+    const label = `trades, prices ${step > 0 ? 'rising' : 'falling'}`;
+    const t = bt.trades();
+    const sides = Array.from(t.side).join();
+    check(sides === '0,1', `${label}: a long, then a short (${sides})`);
+    // An order sent on a bar fills at the next bar's open.
+    check(near(t.entryPrice[0], price[1]) && near(t.exitPrice[0], price[3]), `${label}: the long's prices`);
+    check(near(t.entryPrice[1], price[3]) && near(t.exitPrice[1], price[5]), `${label}: the short's prices`);
+    check(near(t.quantity[0], 1) && near(t.quantity[1], 0.5), `${label}: quantities`);
+    check(near(t.pnl[0], 2 * step) && near(t.pnl[1], -step), `${label}: pnl (${Array.from(t.pnl).join()})`);
+    const open = bt.openPositions();
+    check(open.side.length === 1 && open.side[0] === t.side[1],
+          `${label}: the open rest of the short has the side of its closed part`);
+  });
+}
+
 // ── BacktestResult by hand: two symbols summed ───────────────────────
 attempt('BacktestResult', () => {
   const r = new lrvx.BacktestResult(CAPITAL, FEE);

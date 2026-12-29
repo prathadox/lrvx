@@ -11,6 +11,8 @@
 #     unrealized_pnl) parallel lists, ascending symbol id, side 0 long /
 #     1 short; BacktestResult.mark_price(symbol, price) marks by hand and an
 #     unmarked symbol is valued at its last fill
+#   * BacktestRunner.trades() gives a closed trade the side of its position,
+#     in the encoding of open_positions()
 
 from C import lrvx_registry_create() -> cobj
 from C import lrvx_registry_destroy(cobj)
@@ -88,6 +90,24 @@ class FirstBar(Strategy):
         self.n += 1
 
 
+class FlipThenReduce(Strategy):
+    """Long 1 on bar 0, short 2 after bar 2, half a unit bought back on bar 4."""
+    n: int
+
+    def __init__(self, symbols: List[int]):
+        super().__init__(symbols)
+        self.n = 0
+
+    def on_bar(self, ctx: SymbolContext, bar: BarData):
+        if self.n == 0:
+            self.market_buy(1.0)
+        elif self.n == 2:
+            self.market_sell(3.0)
+        elif self.n == 4:
+            self.market_buy(0.5)
+        self.n += 1
+
+
 SEC = 1_000_000_000
 MIN = 60 * SEC
 T0 = 1_767_225_600 * SEC
@@ -140,6 +160,33 @@ for qty in [2.0, -2.0]:
     op = bt.open_positions()
     check(len(op[0]) == 1 and near(op[3][0], 101.0) and near(op[4][0], 97.0),
           tag + ": entry 101, mark 97")
+    bt.close()
+
+# trades(): with rising prices the long wins, with falling prices the short.
+for step in [3.0, -3.0]:
+    tag = "trades, prices " + ("rising" if step > 0.0 else "falling")
+    bt = BacktestRunner(reg, 0.0004, 10_000.0)
+    bt.set_strategy(FlipThenReduce([sym]))
+    px = [100.0 + step * float(i) for i in range(7)]
+    st = bt.run_bars([T0 + i * MIN for i in range(7)], [T0 + (i + 1) * MIN for i in range(7)],
+                     px, [p + 1.0 for p in px], [p - 1.0 for p in px], px, [10.0] * 7, "BTCUSDT")
+    drawdowns = bt.equity_curve()[2]
+    check(st.max_drawdown_pct > 0.0 and st.max_drawdown_pct == max(drawdowns),
+          tag + ": max_drawdown_pct is the deepest point of the curve")
+    tr = bt.trades()
+    check(tr[1] == [0, 1], tag + ": a long, then a short " + str(tr[1]))
+    if len(tr[1]) == 2:
+        # An order sent on a bar fills at the next bar's open.
+        check(near(tr[2][0], px[1]) and near(tr[3][0], px[3]), tag + ": the long's prices")
+        check(near(tr[2][1], px[3]) and near(tr[3][1], px[5]), tag + ": the short's prices")
+        check(near(tr[5][0], 2.0 * step) and near(tr[5][1], -step), tag + ": pnl " + str(tr[5]))
+        check(tr[0] == [sym, sym], tag + ": symbols " + str(tr[0]))
+        check(near(tr[6][0], 0.0004 * (px[1] + px[3])) and
+              near(tr[6][1], 0.0004 * 0.5 * (px[3] + px[5])), tag + ": fees " + str(tr[6]))
+        check(tr[7][0] < tr[8][0] and tr[7][1] == tr[8][0] and tr[7][1] < tr[8][1],
+              tag + ": the short is entered when the long is closed")
+        op = bt.open_positions()
+        check(op[1] == [tr[1][1]], tag + ": the open rest of the short has the side of its closed part")
     bt.close()
 
 # BacktestResult by hand: two symbols summed.

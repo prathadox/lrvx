@@ -12,6 +12,7 @@
 #include "lrvx/capi/lrvx_capi.h"
 #include "lrvx/replay/recording_metadata.h"
 #include "lrvx/testing/comma_locale.h"
+#include "lrvx/util/c_locale_number.h"
 
 #include "support/streaming_indicator_cases.h"
 
@@ -5857,6 +5858,69 @@ TEST(JsIntegrationTest, BacktestResultValuesTheOpenPositionAtTheEnd)
   EXPECT_NEAR(g.num("flatEquityGap"), 0.0, 1e-9);
   EXPECT_EQ(g.num("flatOpen"), 0.0);
   EXPECT_NEAR(g.num("unmarked"), 4.0, 1e-9);
+}
+
+TEST(JsIntegrationTest, EquityCurveCsvHoldsTheValuesOfTheCurve)
+{
+  const auto csv = std::filesystem::temp_directory_path() /
+                   ("lrvx_test_qjs_equity_" + std::to_string(std::random_device{}()) + ".csv");
+  TempJsFile script("var csvPath = '" + csv.generic_string() + "';" + R"(
+    var err = "";
+    var points = -1, written = false, writtenNowhere = true;
+    try {
+      var r = new BacktestResult(1000000.0, 0.0004);
+      r.recordFill(1, 1, "buy", 100.0, 1.0, 1000000000);
+      r.recordFill(2, 1, "sell", 100.37, 1.0, 1700000000000000000);
+      r.recordFill(3, 1, "sell", 100.0, 3.0, 1700000001000000000);
+      r.recordFill(4, 1, "buy", 107.0, 3.0, 1700000002000000000);
+      written = r.writeEquityCurveCsv(csvPath);
+      writtenNowhere = r.writeEquityCurveCsv(csvPath + ".missing/equity.csv");
+      var curve = r.equityCurve();
+      points = curve.length;
+      curve.forEach(function (p, i) {
+        globalThis["equity" + i] = p.equity;
+        globalThis["drawdown" + i] = p.drawdownPct;
+      });
+      r.destroy();
+    } catch (e) {
+      err = String(e);
+    }
+  )");
+  SymbolRegistry registry;
+  LrvxJsStrategy jsStrat(script.path(), registry);
+  JsGlobals g(jsStrat);
+
+  EXPECT_EQ(g.str("err"), "");
+  EXPECT_EQ(g.str("written"), "true");
+  EXPECT_EQ(g.str("writtenNowhere"), "false");
+  EXPECT_EQ(g.num("points"), 2.0);
+
+  std::vector<std::string> lines;
+  {
+    std::ifstream in(csv);
+    for (std::string line; std::getline(in, line);)
+    {
+      lines.push_back(line);
+    }
+  }
+  std::error_code ec;
+  std::filesystem::remove(csv, ec);
+
+  ASSERT_EQ(lines.size(), 3u);
+  for (size_t i = 0; i < 2; ++i)
+  {
+    const std::string& line = lines[i + 1];
+    const size_t first = line.find(',');
+    const size_t second = line.find(',', first + 1);
+    ASSERT_NE(second, std::string::npos) << line;
+    EXPECT_EQ(util::stodC(line.substr(first + 1, second - first - 1)),
+              g.num(("equity" + std::to_string(i)).c_str()))
+        << line;
+    EXPECT_EQ(util::stodC(line.substr(second + 1)),
+              g.num(("drawdown" + std::to_string(i)).c_str()))
+        << line;
+  }
+  EXPECT_GT(g.num("drawdown1"), 0.0);
 }
 
 // Engine.run replays every loaded symbol's bars merged in time order. A
