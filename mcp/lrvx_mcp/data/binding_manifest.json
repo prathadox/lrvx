@@ -27955,6 +27955,16 @@
         },
         {
           "kind": "method",
+          "name": "resetMarketState",
+          "parent": "Strategy"
+        },
+        {
+          "kind": "method",
+          "name": "resetSlot",
+          "parent": "Strategy"
+        },
+        {
+          "kind": "method",
           "name": "sameLevel",
           "parent": "Strategy"
         },
